@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Foleni Poa - Clinic Queue</title>
+<style>
+:root{--bg:#f6f8f7;--card:#fff;--text:#1b2a24;--muted:#5d6f67;--brand:#0f8a5f;--line:#dbe4df;--warn:#b45309}
+@media (prefers-color-scheme:dark){:root{--bg:#121816;--card:#1b2420;--text:#e7efeb;--muted:#9bb0a6;--brand:#34c38f;--line:#2d3a35;--warn:#f0a95b}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Arial,sans-serif;background:var(--bg);color:var(--text)}
+header{padding:16px;background:var(--brand);color:#fff}
+header h1{margin:0;font-size:1.3rem}
+header p{margin:2px 0 0;font-size:.85rem;opacity:.9}
+main{max-width:640px;margin:0 auto;padding:12px}
+nav{display:flex;gap:8px;margin:8px 0 12px}
+nav button{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+label{display:block;font-size:.85rem;color:var(--muted);margin:8px 0 3px}
+input,select,button{font:inherit;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);width:100%}
+button{background:var(--brand);color:#fff;border:0;cursor:pointer;font-weight:600}
+button.alt{background:var(--card);color:var(--text);border:1px solid var(--line)}
+button.on{background:var(--brand);color:#fff}
+button.warn{background:var(--warn)}
+.row{display:flex;gap:8px}
+.big{font-size:2.2rem;font-weight:700;color:var(--brand)}
+.muted{color:var(--muted);font-size:.85rem}
+.pill{display:inline-block;padding:2px 8px;border-radius:99px;font-size:.75rem;border:1px solid var(--line)}
+ul{list-style:none;padding:0;margin:0}
+li{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);gap:8px}
+li:last-child{border:0}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>Foleni Poa</h1>
+  <p>Skip the long wait. Know your turn before you leave home.</p>
+</header>
+<main>
+  <nav>
+    <button id="tabP" class="on" onclick="showTab('P')">Patient</button>
+    <button id="tabS" class="alt" onclick="showTab('S')">Clinic staff</button>
+  </nav>
+
+  <!-- PATIENT -->
+  <section id="viewP">
+    <div class="card">
+      <label for="pClinic">Choose clinic</label>
+      <select id="pClinic" onchange="renderPatient()"></select>
+      <div id="clinicInfo" style="margin-top:12px"></div>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 4px">Get a ticket</h3>
+      <label for="pName">Your name</label>
+      <input id="pName" placeholder="e.g. Amina Said">
+      <label for="pPhone">Phone number</label>
+      <input id="pPhone" type="tel" placeholder="07XXXXXXXX">
+      <label for="pReason">Reason for visit</label>
+      <select id="pReason">
+        <option>General check-up</option><option>Child clinic / vaccination</option>
+        <option>Maternal care</option><option>Lab test</option><option>Follow-up visit</option>
+      </select>
+      <p id="pError" class="muted" style="color:var(--warn)"></p>
+      <button onclick="takeTicket()">Take ticket</button>
+    </div>
+    <div id="myTicket" class="card hidden"></div>
+  </section>
+
+  <!-- STAFF -->
+  <section id="viewS" class="hidden">
+    <div class="card">
+      <label for="sClinic">Clinic</label>
+      <select id="sClinic" onchange="renderStaff()"></select>
+      <label for="sPin">Staff PIN (demo PIN: 1234)</label>
+      <input id="sPin" type="password" placeholder="PIN" oninput="renderStaff()">
+    </div>
+    <div id="staffPanel" class="hidden">
+      <div class="card">
+        <div class="muted">Now serving</div>
+        <div id="nowServing" class="big">-</div>
+        <div class="row" style="margin-top:10px">
+          <button onclick="callNext()">Call next</button>
+          <button class="alt" onclick="finishCurrent('done')">Mark done</button>
+          <button class="warn" onclick="finishCurrent('noshow')">No-show</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 6px">Waiting list</h3>
+        <ul id="waitList"></ul>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+// ---------- Data ----------
+var KEY = "foleniPoaV1";
+var STAFF_PIN = "1234"; // demo only. A real app checks the PIN on a server.
+var clinics = [
+  {id:"likoni", name:"Likoni Health Centre", avgMin:12},
+  {id:"changamwe", name:"Changamwe Dispensary", avgMin:8},
+  {id:"tudor", name:"Tudor Community Clinic", avgMin:10}
+];
+var state = load();
+
+function load(){
+  try { var s = JSON.parse(localStorage.getItem(KEY)); if (s && s.tickets) return s; } catch(e){}
+  return {tickets:[], counters:{}, mine:null};
+}
+function save(){
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){}
+}
+function clinicById(id){ return clinics.filter(function(c){return c.id===id})[0]; }
+function waiting(id){
+  return state.tickets.filter(function(t){return t.clinic===id && t.status==="waiting"})
+    .sort(function(a,b){return a.num-b.num});
+}
+function serving(id){
+  return state.tickets.filter(function(t){return t.clinic===id && t.status==="serving"})[0];
+}
+function esc(s){ var d=document.createElement("div"); d.textContent=s; return d.innerHTML; }
+
+// ---------- Tabs ----------
+function showTab(t){
+  document.getElementById("viewP").classList.toggle("hidden", t!=="P");
+  document.getElementById("viewS").classList.toggle("hidden", t!=="S");
+  document.getElementById("tabP").className = t==="P" ? "on" : "alt";
+  document.getElementById("tabS").className = t==="S" ? "on" : "alt";
+  render();
+}
+
+// ---------- Patient ----------
+function takeTicket(){
+  var name = document.getElementById("pName").value.trim();
+  var phone = document.getElementById("pPhone").value.trim();
+  var err = document.getElementById("pError");
+  if (name.length < 2) { err.textContent = "Please enter your name."; return; }
+  if (!/^(07|01)\d{8}$/.test(phone)) { err.textContent = "Enter a valid phone number like 0712345678."; return; }
+  err.textContent = "";
+  var cid = document.getElementById("pClinic").value;
+  state.counters[cid] = (state.counters[cid] || 0) + 1;
+  var t = {id: Date.now(), clinic:cid, num:state.counters[cid], name:name, phone:phone,
+           reason:document.getElementById("pReason").value, status:"waiting"};
+  state.tickets.push(t);
+  state.mine = t.id;
+  save(); render();
+}
+function leaveQueue(){
+  var t = myTicket();
+  if (t && t.status==="waiting") t.status = "cancelled";
+  state.mine = null; save(); render();
+}
+function myTicket(){
+  return state.tickets.filter(function(t){return t.id===state.mine})[0];
+}
+function renderPatient(){
+  var cid = document.getElementById("pClinic").value;
+  var c = clinicById(cid), w = waiting(cid), s = serving(cid);
+  document.getElementById("clinicInfo").innerHTML =
+    '<div class="muted">Now serving</div><div class="big">' + (s ? "#" + s.num : "-") + '</div>' +
+    '<div>' + w.length + ' waiting &middot; about ' + (w.length * c.avgMin) + ' min for a new ticket</div>';
+
+  var box = document.getElementById("myTicket"), t = myTicket();
+  if (!t) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  var tc = clinicById(t.clinic), msg;
+  if (t.status === "waiting") {
+    var ahead = waiting(t.clinic).filter(function(x){return x.num < t.num}).length;
+    msg = '<div class="big">#' + t.num + '</div><div>' + ahead + ' people ahead of you</div>' +
+          '<div>Estimated wait: about ' + (ahead * tc.avgMin) + ' minutes</div>' +
+          (ahead <= 2 ? '<p style="color:var(--warn)"><b>Almost your turn. Please head to the clinic now.</b></p>' : '') +
+          '<button class="alt" style="margin-top:8px" onclick="leaveQueue()">Cancel my ticket</button>';
+  } else if (t.status === "serving") {
+    msg = '<div class="big">#' + t.num + '</div><p><b>It is your turn. Please go to the counter.</b></p>';
+  } else {
+    msg = '<div class="big">#' + t.num + '</div><p>Status: ' + t.status + '</p>' +
+          '<button class="alt" onclick="leaveQueue()">Clear</button>';
+  }
+  box.innerHTML = '<h3 style="margin:0 0 4px">Your ticket</h3><div class="muted">' + esc(tc.name) + ' &middot; ' + esc(t.reason) + '</div>' + msg;
+}
+
+// ---------- Staff ----------
+function renderStaff(){
+  var ok = document.getElementById("sPin").value === STAFF_PIN;
+  document.getElementById("staffPanel").classList.toggle("hidden", !ok);
+  if (!ok) return;
+  var cid = document.getElementById("sClinic").value;
+  var s = serving(cid), w = waiting(cid);
+  document.getElementById("nowServing").textContent = s ? "#" + s.num + " " + s.name : "-";
+  document.getElementById("waitList").innerHTML = w.length ? w.map(function(t){
+    return '<li><span><b>#' + t.num + '</b> ' + esc(t.name) + '<br><span class="muted">' + esc(t.reason) + ' &middot; ' + esc(t.phone) + '</span></span></li>';
+  }).join("") : '<li class="muted">Nobody waiting.</li>';
+}
+function callNext(){
+  var cid = document.getElementById("sClinic").value;
+  var s = serving(cid); if (s) s.status = "done";
+  var next = waiting(cid)[0]; if (next) next.status = "serving";
+  save(); render();
+}
+function finishCurrent(status){
+  var s = serving(document.getElementById("sClinic").value);
+  if (s) s.status = status;
+  save(); render();
+}
+
+// ---------- Start ----------
+function fillClinics(){
+  var html = clinics.map(function(c){return '<option value="'+c.id+'">'+c.name+'</option>'}).join("");
+  document.getElementById("pClinic").innerHTML = html;
+  document.getElementById("sClinic").innerHTML = html;
+}
+function render(){ renderPatient(); renderStaff(); }
+fillClinics(); render();
+// keeps two browser tabs in sync (demo of "live" updates)
+window.addEventListener("storage", function(){ state = load(); render(); });
+</script>
+</body>
+</html>
